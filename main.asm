@@ -29,6 +29,16 @@ section '.data' data readable writeable
     ipaText TCHAR MAX_PATH+32 dup(0)
     assetText TCHAR MAX_PATH+32 dup(0)
 
+    apiKeyStr TCHAR 1024 dup(0)
+    apiIssuerStr TCHAR 1024 dup(0)
+
+    noIpaMsg TCHAR 'Please select an IPA file.',0
+    noAssetMsg TCHAR 'Please select an AppStoreInfo.plist file.',0
+
+    buttonClass TCHAR 'BUTTON',0
+    buttonHwnd dd ?
+    buttonText TCHAR 'Upload',0
+
     hwnd    dd ?
     ps     PAINTSTRUCT
 
@@ -52,6 +62,12 @@ start:
             NULL,NULL,[wCls.hInstance],NULL
     mov     [hwnd], eax
 
+    invoke  CreateWindowEx, 0, buttonClass, buttonText, \
+        WS_CHILD or WS_VISIBLE or BS_PUSHBUTTON, \
+        150, 200, 100, 30, \
+        [hwnd], NULL, [wCls.hInstance], NULL
+    mov     [buttonHwnd], eax
+
 msg_loop:
     invoke  GetMessage, wMsg, NULL, 0, 0
     cmp     eax, 1
@@ -73,6 +89,8 @@ proc window_procedure hWnd,uMsg,wParam,lParam
     je      .wm_destroy
     cmp     [uMsg], WM_DROPFILES
     je      .drop
+    cmp     [uMsg], WM_COMMAND
+    je      .button_click
     invoke  DefWindowProc, [hWnd],[uMsg],[wParam],[lParam]
     ret
 .wm_paint:
@@ -93,7 +111,29 @@ proc window_procedure hWnd,uMsg,wParam,lParam
     invoke  DrawText, [expHdc], assetText, -1, expRect, DT_SINGLELINE or DT_LEFT
 
     invoke  EndPaint, [hWnd], ps
+    jmp .handled
+
+.button_click:
+    ; Check if both files are selected
+    invoke  lstrlen, ipaPath
+    test    eax, eax
+    jz      .no_ipa
+    invoke  lstrlen, assetPath
+    test    eax, eax
+    jz      .no_asset
+
+    ; Both files are selected, proceed with upload
+    stdcall  upload, ipaPath, assetPath, apiKeyStr, apiIssuerStr
     jmp     .handled
+
+.no_ipa:
+    invoke  MessageBox, [hWnd], noIpaMsg, noIpaMsg, MB_OK or MB_ICONERROR
+    jmp     .handled
+
+.no_asset:
+    invoke  MessageBox, [hWnd], noAssetMsg, noAssetMsg, MB_OK or MB_ICONERROR
+    jmp     .handled
+
 .drop:
     invoke  DragQueryFile, [wParam], 0xFFFFFFFF, 0, 0
     mov     [count], eax
