@@ -3,6 +3,8 @@ entry start
 include '%fasminc%\win32w.inc'
 include 'pwsh.inc'
 
+
+; Define icon and manifest resources
 section '.rsrc' resource data readable
     directory RT_ICON,icons,\
           RT_GROUP_ICON,group_icons,\
@@ -12,6 +14,7 @@ section '.rsrc' resource data readable
     icon main_icon, main_icon_data, 'logo.ico'
 
 
+    ; Manifest is needed to set placeholder text for text boxes
     resource manifests, 1, LANG_NEUTRAL, manifest
 
     resdata manifest
@@ -23,7 +26,10 @@ section '.rsrc' resource data readable
         db '</assembly>',13,10
     endres   
 
+
 section '.data' data readable writeable
+
+    ; Define window class and title
     wTitle  TCHAR 'IPA Uploader',0
     wClsName TCHAR 'IPAuploader',0
     msgTxt  TCHAR 'Drop an IPA and AppStore info file here,',0
@@ -33,63 +39,70 @@ section '.data' data readable writeable
     expHdc  dd ?
     expRect RECT
 
+    ; Define variables for drag-and-droping files
     count  dd ?
     i      dd ?
     _buf   TCHAR MAX_PATH dup(0)
     wParam dd ?
 
+    ; validate file names
     ipaMatch TCHAR '.ipa',0
     assetMatch TCHAR 'AppStoreInfo.plist',0
 
-    ipaPreview TCHAR 'IPA file: ',0
-    assetPreview TCHAR 'AppStoreInfo file: ',0
-
-    assetPath TCHAR MAX_PATH dup(0)
-    ipaPath TCHAR MAX_PATH dup(0)
-
+    ; Text buffer for displaying selected file paths
     ipaText TCHAR MAX_PATH+32 dup(0)
     assetText TCHAR MAX_PATH+32 dup(0)
 
+    ; Prefix for text buffer
+    ipaPreview TCHAR 'IPA file: ',0
+    assetPreview TCHAR 'AppStoreInfo file: ',0
+
+    ; Location of file path
+    assetPath TCHAR MAX_PATH dup(0)
+    ipaPath TCHAR MAX_PATH dup(0)
+
+    ; Define variables for API key and issuer
     apiKeyStr TCHAR 1024 dup(0)
     apiIssuerStr TCHAR 1024 dup(0)
 
+    ; Error messages
     noIpaMsg TCHAR 'Please select an IPA file.',0
     noAssetMsg TCHAR 'Please select an AppStoreInfo.plist file.',0
     noApiKeyMsg TCHAR 'Please enter an API Key.',0
     noApiIssuerMsg TCHAR 'Please enter an API Issuer.',0
 
+    ; Button config
     buttonClass TCHAR 'BUTTON',0
     buttonHwnd dd ?
     buttonId   dd 1
     buttonText TCHAR 'Upload',0
 
+    ; Text box config
     textBoxClass TCHAR 'EDIT',0
     keyHwnd dd ?
     issuerHwnd dd ?
-
     keyText du 'Enter API Key',0
     issuerText du 'Enter API Issuer',0
-
     keyId dd 2
     issuerId dd 3
 
+    ; window handler and paint struct
     hwnd    dd ?
     ps     PAINTSTRUCT
 
-
+    ; The variable for setting placeholder tet
     EM_SETCUEBANNER equ 0x1501
 
 section '.text' code readable executable
 start:
-    invoke  GetModuleHandle, 0
+    ; Create class and set logo
+    invoke  GetModuleHandle, 0 
     mov     [wCls.hInstance], eax
     mov     [wCls.style], CS_HREDRAW or CS_VREDRAW
     mov     [wCls.lpfnWndProc], window_procedure
     mov     [wCls.lpszClassName], wClsName
     mov     [wCls.hbrBackground], COLOR_BTNFACE+1
     mov [wCls.cbSize], sizeof.WNDCLASSEX
-
-
 
     invoke LoadIcon, [wCls.hInstance], 101
     
@@ -99,12 +112,14 @@ start:
     mov     [wCls.hCursor], eax
     invoke  RegisterClassEx, wCls
 
+    ; Create the main window
     invoke  CreateWindowEx, WS_EX_ACCEPTFILES, wClsName, wTitle, \
             WS_OVERLAPPEDWINDOW+WS_VISIBLE, \
             CW_USEDEFAULT,CW_USEDEFAULT,400,300, \
             NULL,NULL,[wCls.hInstance],NULL
     mov     [hwnd], eax
 
+    ; Create the upload button
     invoke  CreateWindowEx, 0, buttonClass, buttonText, \
         WS_CHILD or WS_VISIBLE or BS_PUSHBUTTON, \
         150, 220, 100, 30, \
@@ -118,7 +133,7 @@ start:
         [hwnd], [keyId], [wCls.hInstance], NULL
     mov    [keyHwnd], eax
 
-    invoke SendMessage, [keyHwnd], EM_SETCUEBANNER, FALSE, keyText
+    invoke SendMessage, [keyHwnd], EM_SETCUEBANNER, FALSE, keyText ; sets placeholder text for API key text box
 
     invoke  CreateWindowEx, 0, textBoxClass, NULL, \
         WS_CHILD or WS_VISIBLE or WS_BORDER or ES_AUTOHSCROLL, \
@@ -126,10 +141,10 @@ start:
         [hwnd], [issuerId], [wCls.hInstance], NULL
     mov    [issuerHwnd], eax
 
-    invoke SendMessage, [issuerHwnd], EM_SETCUEBANNER, FALSE, issuerText
+    invoke SendMessage, [issuerHwnd], EM_SETCUEBANNER, FALSE, issuerText ; sets placeholder text for API issuer text box
 
     
-
+; Message loop
 msg_loop:
     invoke  GetMessage, wMsg, NULL, 0, 0
     cmp     eax, 1
@@ -143,14 +158,19 @@ msg_loop:
     
     invoke ExitProcess, [wMsg.wParam]
 
+; Window procedure
 proc window_procedure hWnd,uMsg,wParam,lParam
+    ;paint command
     mov     eax, [uMsg]
     cmp     eax, WM_PAINT
     je      .wm_paint
+    ;close command
     cmp     eax, WM_DESTROY
     je      .wm_destroy
+    ;drag and drop command
     cmp     [uMsg], WM_DROPFILES
     je      .drop
+    ;handle 'commands' from user input
     cmp     [uMsg], WM_COMMAND
     je      .handle_command
     invoke  DefWindowProc, [hWnd],[uMsg],[wParam],[lParam]
@@ -160,26 +180,27 @@ proc window_procedure hWnd,uMsg,wParam,lParam
     mov     [expHdc], eax
     invoke  GetClientRect, [hWnd], expRect
     invoke  DrawText, [expHdc], msgTxt, -1, expRect, \
-            DT_SINGLELINE or DT_CENTER or DT_VCENTER
+            DT_SINGLELINE or DT_CENTER or DT_VCENTER ; draw first line of text (drop files)
 
     add    [expRect.top], 40
     invoke  DrawText, [expHdc], msgTxt2, -1, expRect, \
-            DT_SINGLELINE or DT_CENTER or DT_VCENTER
+            DT_SINGLELINE or DT_CENTER or DT_VCENTER ; draw second line of text (enter API credentials)
 
     invoke  lstrcpyn, ipaText, ipaPreview, MAX_PATH+32
     invoke  lstrcat, ipaText, ipaPath
     add     [expRect.top], 10
-    invoke  DrawText, [expHdc], ipaText, -1, expRect, DT_SINGLELINE or DT_LEFT
+    invoke  DrawText, [expHdc], ipaText, -1, expRect, DT_SINGLELINE or DT_LEFT ; draw the ipa path
 
     invoke  lstrcpyn, assetText, assetPreview, MAX_PATH+32
     invoke  lstrcat, assetText, assetPath
     add     [expRect.top], 20
-    invoke  DrawText, [expHdc], assetText, -1, expRect, DT_SINGLELINE or DT_LEFT
+    invoke  DrawText, [expHdc], assetText, -1, expRect, DT_SINGLELINE or DT_LEFT ; draw the asset path
 
     invoke  EndPaint, [hWnd], ps
     jmp .handled
 
 .handle_command:
+    ; only care about commands with the button id
     mov     eax, [wParam]
     cmp     eax, [buttonId]
     je      .button_click
@@ -200,6 +221,7 @@ proc window_procedure hWnd,uMsg,wParam,lParam
     invoke  GetWindowText, [keyHwnd], apiKeyStr, 1024
     invoke  GetWindowText, [issuerHwnd], apiIssuerStr, 1024
 
+    ; Check if both API key and issuer are entered
     invoke  lstrlen, apiKeyStr
     test    eax, eax
     jz      .no_api_key
@@ -207,23 +229,25 @@ proc window_procedure hWnd,uMsg,wParam,lParam
     test    eax, eax
     jz      .no_api_issuer
 
-    ; Both files are selected, proceed with upload
+    ; call the upload function with the selected files and API credentials
+    ; Launches a powershell window
     stdcall  upload, ipaPath, assetPath, apiKeyStr, apiIssuerStr
     jmp     .handled
 
-.no_ipa:
+
+.no_ipa: ; error for no IPA file selected
     invoke  MessageBox, [hWnd], noIpaMsg, noIpaMsg, MB_OK or MB_ICONERROR
     jmp     .handled
 
-.no_api_key:
+.no_api_key: ; error for no API key entered
     invoke  MessageBox, [hWnd], noApiKeyMsg, noApiKeyMsg, MB_OK or MB_ICONERROR
     jmp     .handled
 
-.no_api_issuer:
+.no_api_issuer: ; error for no API issuer entered
     invoke  MessageBox, [hWnd], noApiIssuerMsg, noApiIssuerMsg, MB_OK or MB_ICONERROR
     jmp     .handled
 
-.no_asset:
+.no_asset: ; error for no AppStoreInfo.plist file selected
     invoke  MessageBox, [hWnd], noAssetMsg, noAssetMsg, MB_OK or MB_ICONERROR
     jmp     .handled
 
@@ -246,17 +270,17 @@ proc window_procedure hWnd,uMsg,wParam,lParam
     invoke  StrStrI, _buf, assetMatch
     test    eax, eax
     jnz     .asset_found
-    jmp     .next_file
+    jmp     .next_file ; repeat for every file
 
 .ipa_found:
-    invoke  lstrcpyn, ipaPath, _buf, MAX_PATH
+    invoke  lstrcpyn, ipaPath, _buf, MAX_PATH ; save the IPA file path
     jmp     .next_file
 .asset_found:
-    invoke  lstrcpyn, assetPath, _buf, MAX_PATH
+    invoke  lstrcpyn, assetPath, _buf, MAX_PATH ; save the AppStoreInfo.plist file path
     jmp     .next_file
 .drop_done:
     invoke  DragFinish, [wParam]
-    invoke  InvalidateRect, [hWnd], NULL, TRUE
+    invoke  InvalidateRect, [hWnd], NULL, TRUE ; redraw labels
     jmp     .handled
 
 .wm_destroy:
@@ -268,8 +292,8 @@ proc window_procedure hWnd,uMsg,wParam,lParam
 endp
 
 section '.idata' import data readable
-library kernel32,'KERNEL32.DLL', user32,'USER32.DLL', shell32,'SHELL32.DLL'
-include '%fasminc%\api\kernel32.inc'
-include '%fasminc%\api\user32.inc'
-include '%fasminc%\api\shell32.inc'
-include '%fasminc%\api\comctl32.inc'
+    library kernel32,'KERNEL32.DLL', user32,'USER32.DLL', shell32,'SHELL32.DLL'
+    include '%fasminc%\api\kernel32.inc'
+    include '%fasminc%\api\user32.inc'
+    include '%fasminc%\api\shell32.inc'
+    include '%fasminc%\api\comctl32.inc'
