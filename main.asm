@@ -3,12 +3,33 @@ entry start
 include '%fasminc%\win32w.inc'
 include 'pwsh.inc'
 
+section '.rsrc' resource data readable
+    directory RT_ICON,icons,\
+          RT_GROUP_ICON,group_icons,\
+          24,manifests   
+    resource group_icons, 101, LANG_NEUTRAL, main_icon
+    resource icons, 101, LANG_NEUTRAL, main_icon_data
+    icon main_icon, main_icon_data, 'logo.ico'
+
+
+    resource manifests, 1, LANG_NEUTRAL, manifest
+
+    resdata manifest
+        db '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',13,10
+        db '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">',13,10
+        db '<dependency><dependentAssembly>',13,10
+        db '<assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="x86" publicKeyToken="6595b64144ccf1df" language="*"/>',13,10
+        db '</dependentAssembly></dependency>',13,10
+        db '</assembly>',13,10
+    endres   
+
 section '.data' data readable writeable
     wTitle  TCHAR 'IPA Uploader',0
     wClsName TCHAR 'IPAuploader',0
-    msgTxt  TCHAR 'Drop an IPA and AppStore info file here',0
+    msgTxt  TCHAR 'Drop an IPA and AppStore info file here,',0
+    msgTxt2 TCHAR 'then enter your API credentials.',0
     wMsg    MSG
-    wCls    WNDCLASS
+    wCls    WNDCLASSEX
     expHdc  dd ?
     expRect RECT
 
@@ -34,13 +55,29 @@ section '.data' data readable writeable
 
     noIpaMsg TCHAR 'Please select an IPA file.',0
     noAssetMsg TCHAR 'Please select an AppStoreInfo.plist file.',0
+    noApiKeyMsg TCHAR 'Please enter an API Key.',0
+    noApiIssuerMsg TCHAR 'Please enter an API Issuer.',0
 
     buttonClass TCHAR 'BUTTON',0
     buttonHwnd dd ?
+    buttonId   dd 1
     buttonText TCHAR 'Upload',0
+
+    textBoxClass TCHAR 'EDIT',0
+    keyHwnd dd ?
+    issuerHwnd dd ?
+
+    keyText du 'Enter API Key',0
+    issuerText du 'Enter API Issuer',0
+
+    keyId dd 2
+    issuerId dd 3
 
     hwnd    dd ?
     ps     PAINTSTRUCT
+
+
+    EM_SETCUEBANNER equ 0x1501
 
 section '.text' code readable executable
 start:
@@ -50,11 +87,17 @@ start:
     mov     [wCls.lpfnWndProc], window_procedure
     mov     [wCls.lpszClassName], wClsName
     mov     [wCls.hbrBackground], COLOR_BTNFACE+1
-    invoke  LoadIcon, NULL, IDI_APPLICATION
+    mov [wCls.cbSize], sizeof.WNDCLASSEX
+
+
+
+    invoke LoadIcon, [wCls.hInstance], 101
+    
     mov     [wCls.hIcon], eax
+    mov     [wCls.hIconSm], eax
     invoke  LoadCursor, NULL, IDC_ARROW
     mov     [wCls.hCursor], eax
-    invoke  RegisterClass, wCls
+    invoke  RegisterClassEx, wCls
 
     invoke  CreateWindowEx, WS_EX_ACCEPTFILES, wClsName, wTitle, \
             WS_OVERLAPPEDWINDOW+WS_VISIBLE, \
@@ -64,9 +107,28 @@ start:
 
     invoke  CreateWindowEx, 0, buttonClass, buttonText, \
         WS_CHILD or WS_VISIBLE or BS_PUSHBUTTON, \
-        150, 200, 100, 30, \
-        [hwnd], NULL, [wCls.hInstance], NULL
+        150, 220, 100, 30, \
+        [hwnd], [buttonId], [wCls.hInstance], NULL
     mov     [buttonHwnd], eax
+
+    ;Create API key and issuer text boxes
+    invoke  CreateWindowEx, 0, textBoxClass, NULL, \
+        WS_CHILD or WS_VISIBLE or WS_BORDER or ES_AUTOHSCROLL, \
+        50, 170, 300, 20, \
+        [hwnd], [keyId], [wCls.hInstance], NULL
+    mov    [keyHwnd], eax
+
+    invoke SendMessage, [keyHwnd], EM_SETCUEBANNER, FALSE, keyText
+
+    invoke  CreateWindowEx, 0, textBoxClass, NULL, \
+        WS_CHILD or WS_VISIBLE or WS_BORDER or ES_AUTOHSCROLL, \
+        50, 200, 300, 20, \
+        [hwnd], [issuerId], [wCls.hInstance], NULL
+    mov    [issuerHwnd], eax
+
+    invoke SendMessage, [issuerHwnd], EM_SETCUEBANNER, FALSE, issuerText
+
+    
 
 msg_loop:
     invoke  GetMessage, wMsg, NULL, 0, 0
@@ -90,7 +152,7 @@ proc window_procedure hWnd,uMsg,wParam,lParam
     cmp     [uMsg], WM_DROPFILES
     je      .drop
     cmp     [uMsg], WM_COMMAND
-    je      .button_click
+    je      .handle_command
     invoke  DefWindowProc, [hWnd],[uMsg],[wParam],[lParam]
     ret
 .wm_paint:
@@ -98,6 +160,10 @@ proc window_procedure hWnd,uMsg,wParam,lParam
     mov     [expHdc], eax
     invoke  GetClientRect, [hWnd], expRect
     invoke  DrawText, [expHdc], msgTxt, -1, expRect, \
+            DT_SINGLELINE or DT_CENTER or DT_VCENTER
+
+    add    [expRect.top], 40
+    invoke  DrawText, [expHdc], msgTxt2, -1, expRect, \
             DT_SINGLELINE or DT_CENTER or DT_VCENTER
 
     invoke  lstrcpyn, ipaText, ipaPreview, MAX_PATH+32
@@ -113,6 +179,14 @@ proc window_procedure hWnd,uMsg,wParam,lParam
     invoke  EndPaint, [hWnd], ps
     jmp .handled
 
+.handle_command:
+    mov     eax, [wParam]
+    cmp     eax, [buttonId]
+    je      .button_click
+
+    jmp     .handled
+
+
 .button_click:
     ; Check if both files are selected
     invoke  lstrlen, ipaPath
@@ -122,12 +196,31 @@ proc window_procedure hWnd,uMsg,wParam,lParam
     test    eax, eax
     jz      .no_asset
 
+    ; Get API key and issuer from text boxes
+    invoke  GetWindowText, [keyHwnd], apiKeyStr, 1024
+    invoke  GetWindowText, [issuerHwnd], apiIssuerStr, 1024
+
+    invoke  lstrlen, apiKeyStr
+    test    eax, eax
+    jz      .no_api_key
+    invoke  lstrlen, apiIssuerStr
+    test    eax, eax
+    jz      .no_api_issuer
+
     ; Both files are selected, proceed with upload
     stdcall  upload, ipaPath, assetPath, apiKeyStr, apiIssuerStr
     jmp     .handled
 
 .no_ipa:
     invoke  MessageBox, [hWnd], noIpaMsg, noIpaMsg, MB_OK or MB_ICONERROR
+    jmp     .handled
+
+.no_api_key:
+    invoke  MessageBox, [hWnd], noApiKeyMsg, noApiKeyMsg, MB_OK or MB_ICONERROR
+    jmp     .handled
+
+.no_api_issuer:
+    invoke  MessageBox, [hWnd], noApiIssuerMsg, noApiIssuerMsg, MB_OK or MB_ICONERROR
     jmp     .handled
 
 .no_asset:
@@ -179,3 +272,4 @@ library kernel32,'KERNEL32.DLL', user32,'USER32.DLL', shell32,'SHELL32.DLL'
 include '%fasminc%\api\kernel32.inc'
 include '%fasminc%\api\user32.inc'
 include '%fasminc%\api\shell32.inc'
+include '%fasminc%\api\comctl32.inc'
