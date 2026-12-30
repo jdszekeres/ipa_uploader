@@ -62,8 +62,8 @@ section '.data' data readable writeable
     ipaPath TCHAR MAX_PATH dup(0)
 
     ; Define variables for API key and issuer
-    apiKeyStr TCHAR 1024 dup(0)
-    apiIssuerStr TCHAR 1024 dup(0)
+    apiKeyStr TCHAR 20 dup(0)
+    apiIssuerStr TCHAR 70 dup(0)
 
     ; Error messages
     noIpaMsg TCHAR 'Please select an IPA file.',0
@@ -85,6 +85,10 @@ section '.data' data readable writeable
     issuerText du 'Enter API Issuer',0
     keyId dd 2
     issuerId dd 3
+
+    ; File to store api key and issuer for future use
+    apiFileName TCHAR 'api.hex',0
+    apiFileHandle dd ?
 
     ; window handler and paint struct
     hwnd    dd ?
@@ -143,7 +147,39 @@ start:
 
     invoke SendMessage, [issuerHwnd], EM_SETCUEBANNER, FALSE, issuerText ; sets placeholder text for API issuer text box
 
+    ; open the api.txt file to read the API key and issuer if they exist
+    invoke  CreateFile, apiFileName, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL
+    mov     [apiFileHandle], eax
+    cmp     eax, INVALID_HANDLE_VALUE
+    je      .no_api_file
+    ; read the API key and issuer from the file
+    invoke  ReadFile, [apiFileHandle], apiKeyStr, 20, NULL, NULL
+
+    invoke  ReadFile, [apiFileHandle], apiIssuerStr, 70, NULL, NULL
+    invoke  CloseHandle, [apiFileHandle]
+
+    invoke lstrlen, apiKeyStr
+    test eax, eax
+    jz .no_api_file
     
+    invoke lstrlen, apiIssuerStr
+    test eax, eax
+    jz .no_api_file
+
+    ; Set the API key and issuer text boxes with the values read from the file
+    invoke  SetWindowText, [keyHwnd], apiKeyStr
+    invoke  SetWindowText, [issuerHwnd], apiIssuerStr
+
+.no_api_file:
+    invoke  CreateFile, apiFileName, GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL
+    mov     [apiFileHandle], eax
+    test eax, INVALID_HANDLE_VALUE
+    jz .skip_close
+    invoke  CloseHandle, [apiFileHandle]
+    .skip_close:  
+
+
+
 ; Message loop
 msg_loop:
     invoke  GetMessage, wMsg, NULL, 0, 0
@@ -218,8 +254,8 @@ proc window_procedure hWnd,uMsg,wParam,lParam
     jz      .no_asset
 
     ; Get API key and issuer from text boxes
-    invoke  GetWindowText, [keyHwnd], apiKeyStr, 1024
-    invoke  GetWindowText, [issuerHwnd], apiIssuerStr, 1024
+    invoke  GetWindowText, [keyHwnd], apiKeyStr, 20
+    invoke  GetWindowText, [issuerHwnd], apiIssuerStr, 70
 
     ; Check if both API key and issuer are entered
     invoke  lstrlen, apiKeyStr
@@ -228,6 +264,13 @@ proc window_procedure hWnd,uMsg,wParam,lParam
     invoke  lstrlen, apiIssuerStr
     test    eax, eax
     jz      .no_api_issuer
+
+    ; Save the API key and issuer to api.txt for future use
+    invoke  CreateFile, apiFileName, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL
+    mov     [apiFileHandle], eax
+    invoke  WriteFile, [apiFileHandle], apiKeyStr, 20, NULL, NULL
+    invoke  WriteFile, [apiFileHandle], apiIssuerStr, 70, NULL, NULL
+    invoke  CloseHandle, [apiFileHandle]
 
     ; call the upload function with the selected files and API credentials
     ; Launches a powershell window
